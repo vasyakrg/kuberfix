@@ -1,6 +1,10 @@
 package ai
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
 
 func TestConfigFromEnvironment(t *testing.T) {
 	values := map[string]string{
@@ -46,5 +50,46 @@ func TestConfigFromEnvironmentMissingKey(t *testing.T) {
 		if ok {
 			t.Fatalf("configured for API key %q", value)
 		}
+	}
+}
+
+func TestResolveConfigPrefersEnvironment(t *testing.T) {
+	called := false
+	config, err := resolveConfig(
+		context.Background(),
+		func(key string) string {
+			if key == secretAPIKey {
+				return "host-key"
+			}
+			return ""
+		},
+		func(context.Context) (Config, error) {
+			called = true
+			return Config{}, errors.New("infisical unavailable")
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("Infisical was called with an environment key set")
+	}
+	if config.APIKey != "host-key" {
+		t.Fatalf("APIKey = %q", config.APIKey)
+	}
+}
+
+func TestResolveConfigFallsBackToInfisical(t *testing.T) {
+	want := Config{APIKey: "infisical-key"}
+	config, err := resolveConfig(
+		context.Background(),
+		func(string) string { return "" },
+		func(context.Context) (Config, error) { return want, nil },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.APIKey != want.APIKey {
+		t.Fatalf("config = %+v", config)
 	}
 }

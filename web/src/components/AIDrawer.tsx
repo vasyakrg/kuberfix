@@ -132,8 +132,8 @@ export function AIDrawer({ issue, messages, pending, error, aiStatus, onClose, o
               <strong>ИИ-провайдер не настроен</strong>
               {aiStatus.detail ? <p>{aiStatus.detail}</p> : null}
               <p>
-                Для установки на хост задайте KUBERFIX_AI_API_KEY в окружении и перезапустите kuberfix. Для
-                локальной разработки настройки можно хранить в Infisical: проект kuberfix, окружение dev, путь /.
+                Задайте KUBERFIX_AI_API_KEY в окружении и перезапустите kuberfix. Это работает и локально, и на
+                хосте. Infisical остаётся необязательным fallback для разработки: проект kuberfix, окружение dev, путь /.
               </p>
               <p className="ai-notice__note">
                 Провайдеру уходит только контекст выбранной проблемы. Приложение не выполняет команды и не меняет кластер.

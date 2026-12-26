@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// ConfigFromEnvironment reads provider settings from the host environment.
-// It reports false when no usable API key is present, so local development
-// can fall back to Infisical.
+// ConfigFromEnvironment reads provider settings from the environment. It
+// reports false when no usable API key is present, so development can fall
+// back to Infisical.
 func ConfigFromEnvironment(lookup func(string) string) (Config, bool) {
 	apiKey := strings.TrimSpace(lookup(secretAPIKey))
 	if apiKey == "" || apiKey == secretPlaceholder {
@@ -28,11 +28,19 @@ func ConfigFromEnvironment(lookup func(string) string) (Config, bool) {
 	return config, true
 }
 
-// LoadConfig prefers the host environment. Infisical is the local development
-// fallback and is not needed on a host that provides the API key.
+// LoadConfig prefers the environment in every mode. Infisical is an optional
+// fallback and is never called when the API key is set.
 func LoadConfig(ctx context.Context) (Config, error) {
-	if config, ok := ConfigFromEnvironment(os.Getenv); ok {
+	return resolveConfig(ctx, os.Getenv, ConfigFromInfisical)
+}
+
+func resolveConfig(
+	ctx context.Context,
+	lookup func(string) string,
+	loadInfisical func(context.Context) (Config, error),
+) (Config, error) {
+	if config, ok := ConfigFromEnvironment(lookup); ok {
 		return config, nil
 	}
-	return ConfigFromInfisical(ctx)
+	return loadInfisical(ctx)
 }

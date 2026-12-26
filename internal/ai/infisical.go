@@ -87,7 +87,7 @@ func loadInfisical(ctx context.Context, run commandRunner) (Config, error) {
 		config.APIKey = ""
 	}
 	if config.APIKey == "" {
-		config.Detail = fmt.Sprintf("секрет %s не заполнен в Infisical (проект %s, %s, %s)", secretAPIKey, infisicalProjectSlug, infisicalEnvironment, infisicalSecretPath)
+		config.Detail = fmt.Sprintf("секрет %s не задан в окружении и не заполнен в Infisical (проект %s, %s, %s)", secretAPIKey, infisicalProjectSlug, infisicalEnvironment, infisicalSecretPath)
 	}
 	return config, nil
 }
