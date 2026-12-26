@@ -25,11 +25,15 @@ const (
 	defaultBaseURL = "https://api.openai.com/v1"
 	defaultModel   = "gpt-4o-mini"
 
-	maxMessageBytes    = 8000
-	maxAnswerBytes     = maxMessageBytes - 4
-	maxHistoryMessages = 30
-	maxHistoryBytes    = 48000
-	maxResponseBytes   = 2 << 20
+	maxMessageBytes         = 8000
+	maxAnswerBytes          = maxMessageBytes - 4
+	maxHistoryMessages      = 30
+	maxHistoryBytes         = 48000
+	maxResponseBytes        = 2 << 20
+	maxProviderRequestBytes = 2 << 20
+	maxToolRounds           = 8
+	maxToolCalls            = 12
+	maxToolResultBytes      = 64 << 10
 )
 
 var (
@@ -68,6 +72,7 @@ type ChatRequest struct {
 	Snapshot *cluster.Snapshot
 	Issue    *cluster.Issue
 	Messages []Message
+	Tools    cluster.Toolbox
 }
 
 // ChatResponse is the answer shown in the UI.
@@ -156,14 +161,124 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResponse, e
 	if err != nil {
 		return ChatResponse{}, err
 	}
-	payload, err := json.Marshal(chatCompletionRequest{Model: c.model, Messages: messages, Stream: false})
+	return c.chatWithTools(ctx, messages, request.Tools)
+}
+
+func (c *Client) chatWithTools(ctx context.Context, messages []apiMessage, toolbox cluster.Toolbox) (ChatResponse, error) {
+	var available []chatTool
+	if toolbox != nil {
+		for _, definition := range toolbox.Definitions() {
+			available = append(available, chatTool{
+				Type: "function",
+				Function: chatToolFunction{
+					Name:        definition.Name,
+					Description: definition.Description,
+					Parameters:  definition.Parameters,
+				},
+			})
+		}
+	}
+	if len(available) == 0 {
+		message, err := c.complete(ctx, messages, nil)
+		if err != nil {
+			return ChatResponse{}, err
+		}
+		return answerFromMessage(message)
+	}
+
+	totalCalls := 0
+	for round := 0; round < maxToolRounds; round++ {
+		if totalCalls >= maxToolCalls {
+			break
+		}
+		message, err := c.complete(ctx, messages, available)
+		if err != nil {
+			return ChatResponse{}, err
+		}
+		if len(message.ToolCalls) == 0 {
+			return answerFromMessage(message)
+		}
+		if totalCalls+len(message.ToolCalls) > maxToolCalls {
+			break
+		}
+		for index := range message.ToolCalls {
+			call := &message.ToolCalls[index]
+			if call.ID == "" {
+				call.ID = fmt.Sprintf("call_%d_%d", round, index)
+			}
+			if call.Type == "" {
+				call.Type = "function"
+			}
+		}
+		messages = append(messages, message)
+		for _, call := range message.ToolCalls {
+			totalCalls++
+			result, executeErr := toolbox.Execute(ctx, call.Function.Name, json.RawMessage(call.Function.Arguments))
+			messages = append(messages, apiMessage{
+				Role:       "tool",
+				ToolCallID: call.ID,
+				Content:    toolResultContent(result, executeErr),
+			})
+		}
+	}
+
+	messages = append(messages, apiMessage{
+		Role:    "user",
+		Content: "Лимит исследовательских вызовов исчерпан. Сформулируй итоговый ответ только по уже полученным данным и явно назови оставшиеся пробелы.",
+	})
+	message, err := c.complete(ctx, messages, nil)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("собрать запрос к ИИ: %w", err)
+		return ChatResponse{}, err
+	}
+	return answerFromMessage(message)
+}
+
+func answerFromMessage(message apiMessage) (ChatResponse, error) {
+	answer := strings.TrimSpace(message.Content)
+	if answer == "" {
+		return ChatResponse{}, errors.New("ИИ-провайдер вернул пустой ответ")
+	}
+	if len(answer) > maxAnswerBytes {
+		answer = truncateText(answer, maxAnswerBytes)
+	}
+	return ChatResponse{Answer: answer}, nil
+}
+
+func toolResultContent(result string, executeErr error) string {
+	if executeErr != nil {
+		encoded, _ := json.Marshal(map[string]any{"ok": false, "error": truncateText(executeErr.Error(), 2000)})
+		return string(encoded)
+	}
+	var content string
+	if !json.Valid([]byte(result)) {
+		encoded, _ := json.Marshal(map[string]any{"ok": true, "data": result})
+		content = string(encoded)
+	} else {
+		content = `{"ok":true,"data":` + result + `}`
+	}
+	if len(content) > maxToolResultBytes {
+		encoded, _ := json.Marshal(map[string]any{"ok": false, "error": "результат инструмента больше лимита"})
+		return string(encoded)
+	}
+	return content
+}
+
+func (c *Client) complete(ctx context.Context, messages []apiMessage, tools []chatTool) (apiMessage, error) {
+	request := chatCompletionRequest{Model: c.model, Messages: messages, Stream: false, Tools: tools}
+	if len(tools) > 0 {
+		request.ToolChoice = "auto"
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return apiMessage{}, fmt.Errorf("собрать запрос к ИИ: %w", err)
+	}
+	if len(payload) > maxProviderRequestBytes {
+		return apiMessage{}, fmt.Errorf("запрос к ИИ больше %d байт", maxProviderRequestBytes)
 	}
 
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("создать запрос к ИИ: %w", err)
+		return apiMessage{}, fmt.Errorf("создать запрос к ИИ: %w", err)
 	}
 	httpRequest.Header.Set("Authorization", "Bearer "+c.apiKey)
 	httpRequest.Header.Set("Content-Type", "application/json")
@@ -172,36 +287,31 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResponse, e
 
 	response, err := c.httpClient.Do(httpRequest)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("запрос к ИИ-провайдеру: %w", err)
+		return apiMessage{}, fmt.Errorf("запрос к ИИ-провайдеру: %w", err)
 	}
 	defer response.Body.Close()
 
 	body, err := readLimited(response.Body, maxResponseBytes)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("ответ ИИ-провайдера: %w", err)
+		return apiMessage{}, fmt.Errorf("ответ ИИ-провайдера: %w", err)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return ChatResponse{}, fmt.Errorf("ИИ-провайдер вернул HTTP %d: %s", response.StatusCode, c.safeText(string(body)))
+		return apiMessage{}, fmt.Errorf("ИИ-провайдер вернул HTTP %d: %s", response.StatusCode, c.safeText(string(body)))
 	}
 
 	var result chatCompletionResponse
 	if err := json.Unmarshal(body, &result); err != nil {
-		return ChatResponse{}, fmt.Errorf("некорректный ответ ИИ-провайдера: %w", err)
+		return apiMessage{}, fmt.Errorf("некорректный ответ ИИ-провайдера: %w", err)
 	}
 	if len(result.Error) > 0 && string(result.Error) != "null" {
-		return ChatResponse{}, fmt.Errorf("ИИ-провайдер вернул ошибку: %s", c.safeText(string(result.Error)))
+		return apiMessage{}, fmt.Errorf("ИИ-провайдер вернул ошибку: %s", c.safeText(string(result.Error)))
 	}
 	if len(result.Choices) == 0 {
-		return ChatResponse{}, errors.New("ИИ-провайдер вернул пустой список ответов")
+		return apiMessage{}, errors.New("ИИ-провайдер вернул пустой список ответов")
 	}
-	answer := strings.TrimSpace(result.Choices[0].Message.Content)
-	if answer == "" {
-		return ChatResponse{}, errors.New("ИИ-провайдер вернул пустой ответ")
-	}
-	if len(answer) > maxAnswerBytes {
-		answer = truncateText(answer, maxAnswerBytes)
-	}
-	return ChatResponse{Answer: answer}, nil
+	message := result.Choices[0].Message
+	message.Role = "assistant"
+	return message, nil
 }
 
 func hasUserMessage(messages []Message) bool {
@@ -326,14 +436,40 @@ func readLimited(reader io.Reader, limit int64) ([]byte, error) {
 }
 
 type apiMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCalls  []apiToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
 
 type chatCompletionRequest struct {
-	Model    string       `json:"model"`
-	Messages []apiMessage `json:"messages"`
-	Stream   bool         `json:"stream"`
+	Model      string       `json:"model"`
+	Messages   []apiMessage `json:"messages"`
+	Stream     bool         `json:"stream"`
+	Tools      []chatTool   `json:"tools,omitempty"`
+	ToolChoice string       `json:"tool_choice,omitempty"`
+}
+
+type chatTool struct {
+	Type     string           `json:"type"`
+	Function chatToolFunction `json:"function"`
+}
+
+type chatToolFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+}
+
+type apiToolCall struct {
+	ID       string              `json:"id"`
+	Type     string              `json:"type"`
+	Function apiToolCallFunction `json:"function"`
+}
+
+type apiToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type chatCompletionResponse struct {

@@ -15,9 +15,11 @@ import (
 )
 
 type fakeService struct {
-	contexts cluster.ContextsResponse
-	snapshot *cluster.Snapshot
-	err      error
+	contexts    cluster.ContextsResponse
+	snapshot    *cluster.Snapshot
+	err         error
+	researchErr error
+	toolbox     cluster.Toolbox
 }
 
 func (f fakeService) Contexts() (cluster.ContextsResponse, error) {
@@ -29,6 +31,21 @@ func (f fakeService) Snapshot(context.Context, string) (*cluster.Snapshot, error
 		return nil, f.err
 	}
 	return f.snapshot, nil
+}
+
+func (f fakeService) Research(string) (cluster.Toolbox, error) {
+	if f.researchErr != nil {
+		return nil, f.researchErr
+	}
+	return f.toolbox, nil
+}
+
+type fakeToolbox struct{}
+
+func (fakeToolbox) Definitions() []cluster.ToolDefinition { return nil }
+
+func (fakeToolbox) Execute(context.Context, string, json.RawMessage) (string, error) {
+	return "{}", nil
 }
 
 func TestContexts(t *testing.T) {
@@ -150,7 +167,8 @@ func TestAIChat(t *testing.T) {
 		status:   ai.Status{Configured: true, Provider: "OpenAI", Model: "test-model"},
 		response: ai.ChatResponse{Answer: "Проверьте условия деплоймента."},
 	}
-	service := fakeService{snapshot: aiTestSnapshot()}
+	toolbox := &fakeToolbox{}
+	service := fakeService{snapshot: aiTestSnapshot(), toolbox: toolbox}
 	request := newAIChatRequest(`{"context":"prod","issueId":"deployment-shop-api","messages":[{"role":"user","content":"Что дальше?"}]}`)
 	recorder := httptest.NewRecorder()
 	New(service, assistant).ServeHTTP(recorder, request)
@@ -172,6 +190,23 @@ func TestAIChat(t *testing.T) {
 	}
 	if len(assistant.request.Messages) != 1 || assistant.request.Messages[0].Content != "Что дальше?" {
 		t.Fatalf("messages = %+v", assistant.request.Messages)
+	}
+	if assistant.request.Tools != toolbox {
+		t.Fatalf("research toolbox was not passed to AI: %#v", assistant.request.Tools)
+	}
+}
+
+func TestAIChatResearchUnavailable(t *testing.T) {
+	assistant := &fakeAI{status: ai.Status{Configured: true, Provider: "OpenAI", Model: "test-model"}}
+	service := fakeService{snapshot: aiTestSnapshot(), researchErr: errors.New("discovery failed")}
+	request := newAIChatRequest(`{"context":"prod","messages":[{"role":"user","content":"Проверь поды"}]}`)
+	recorder := httptest.NewRecorder()
+	New(service, assistant).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if assistant.calls != 0 {
+		t.Fatalf("provider calls = %d", assistant.calls)
 	}
 }
 

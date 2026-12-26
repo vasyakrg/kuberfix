@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -385,5 +386,212 @@ func TestGeneralPromptDataIsBounded(t *testing.T) {
 	}
 	if len(encoded) > maxPromptBytes {
 		t.Fatalf("general prompt = %d bytes, limit %d", len(encoded), maxPromptBytes)
+	}
+}
+
+type recordedToolCall struct {
+	name string
+	args json.RawMessage
+}
+
+type fakeToolbox struct {
+	definitions []cluster.ToolDefinition
+	calls       []recordedToolCall
+	result      string
+	err         error
+}
+
+func (f *fakeToolbox) Definitions() []cluster.ToolDefinition {
+	if f.definitions != nil {
+		return f.definitions
+	}
+	return []cluster.ToolDefinition{{
+		Name:        "kubernetes_get",
+		Description: "read-only",
+		Parameters:  json.RawMessage(`{"type":"object"}`),
+	}}
+}
+
+func (f *fakeToolbox) Execute(_ context.Context, name string, args json.RawMessage) (string, error) {
+	f.calls = append(f.calls, recordedToolCall{name: name, args: append(json.RawMessage(nil), args...)})
+	return f.result, f.err
+}
+
+func TestChatUsesReadOnlyToolResults(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload chatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch requests.Add(1) {
+		case 1:
+			if len(payload.Tools) != 1 || payload.Tools[0].Function.Name != "kubernetes_get" {
+				t.Errorf("tools = %+v", payload.Tools)
+			}
+			if payload.ToolChoice != "auto" {
+				t.Errorf("tool_choice = %q", payload.ToolChoice)
+			}
+			if !strings.Contains(payload.Messages[0].Content, "kubernetes_get") {
+				t.Errorf("system prompt does not describe available tools")
+			}
+			arguments, _ := json.Marshal(map[string]any{"kind": "Pod", "namespace": "traefik"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+				"role": "assistant", "content": "",
+				"tool_calls": []any{map[string]any{
+					"id": "call-1", "type": "function",
+					"function": map[string]any{"name": "kubernetes_get", "arguments": string(arguments)},
+				}},
+			}}}})
+		case 2:
+			if len(payload.Tools) != 1 {
+				t.Errorf("second request lost tools")
+			}
+			last := payload.Messages[len(payload.Messages)-1]
+			if last.Role != "tool" || last.ToolCallID != "call-1" {
+				t.Errorf("tool result message = %+v", last)
+			}
+			if !strings.Contains(last.Content, `"ok":true`) || !strings.Contains(last.Content, "traefik-traefik-5lff8") {
+				t.Errorf("tool result content = %s", last.Content)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+				"message": map[string]any{"role": "assistant", "content": "Контейнер не стартует из-за non-root policy."},
+			}}})
+		default:
+			t.Errorf("unexpected provider request %d", requests.Load())
+		}
+	}))
+	defer server.Close()
+
+	toolbox := &fakeToolbox{result: `{"items":[{"metadata":{"name":"traefik-traefik-5lff8"}}]}`}
+	client, err := New(Config{BaseURL: server.URL + "/v1", Model: "test-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Chat(context.Background(), ChatRequest{
+		Snapshot: testSnapshot(),
+		Messages: []Message{{Role: "user", Content: "Почему не стартуют контейнеры в traefik?"}},
+		Tools:    toolbox,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Answer != "Контейнер не стартует из-за non-root policy." {
+		t.Fatalf("answer = %q", response.Answer)
+	}
+	if len(toolbox.calls) != 1 || toolbox.calls[0].name != "kubernetes_get" {
+		t.Fatalf("tool calls = %+v", toolbox.calls)
+	}
+	if got := string(toolbox.calls[0].args); got != `{"kind":"Pod","namespace":"traefik"}` {
+		t.Fatalf("arguments = %s", got)
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("provider requests = %d", requests.Load())
+	}
+}
+
+func TestChatReturnsToolErrorsToModel(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload chatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if requests.Add(1) == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+				"role": "assistant", "content": "", "tool_calls": []any{map[string]any{
+					"id": "call-1", "type": "function",
+					"function": map[string]any{"name": "kubernetes_get", "arguments": `{"kind":"Secret"}`},
+				}},
+			}}}})
+			return
+		}
+		last := payload.Messages[len(payload.Messages)-1]
+		if last.Role != "tool" || !strings.Contains(last.Content, `"ok":false`) || !strings.Contains(last.Content, "Secret запрещён") {
+			t.Errorf("tool error content = %+v", last)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"message": map[string]any{"role": "assistant", "content": "Секреты недоступны."},
+		}}})
+	}))
+	defer server.Close()
+
+	toolbox := &fakeToolbox{err: errors.New("Secret запрещён: инструменты Kuberfix не читают секреты")}
+	client, err := New(Config{BaseURL: server.URL + "/v1", Model: "test-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Chat(context.Background(), ChatRequest{
+		Snapshot: testSnapshot(),
+		Messages: []Message{{Role: "user", Content: "Покажи секрет"}},
+		Tools:    toolbox,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Answer != "Секреты недоступны." {
+		t.Fatalf("answer = %q", response.Answer)
+	}
+}
+
+func TestChatStopsToolLoopAtRoundLimit(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload chatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if requests.Add(1) <= maxToolRounds {
+			if len(payload.Tools) == 0 {
+				t.Errorf("tool rounds must expose tools")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{
+				"role": "assistant", "content": "", "tool_calls": []any{map[string]any{
+					"id": "call-1", "type": "function",
+					"function": map[string]any{"name": "kubernetes_get", "arguments": `{}`},
+				}},
+			}}}})
+			return
+		}
+		if len(payload.Tools) != 0 {
+			t.Errorf("final request must not expose tools")
+		}
+		last := payload.Messages[len(payload.Messages)-1]
+		if last.Role != "user" || !strings.Contains(last.Content, "Лимит исследовательских вызовов") {
+			t.Errorf("final message = %+v", last)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"message": map[string]any{"role": "assistant", "content": "Итог по собранным данным."},
+		}}})
+	}))
+	defer server.Close()
+
+	toolbox := &fakeToolbox{result: `{}`}
+	client, err := New(Config{BaseURL: server.URL + "/v1", Model: "test-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Chat(context.Background(), ChatRequest{
+		Snapshot: testSnapshot(),
+		Messages: []Message{{Role: "user", Content: "Исследуй"}},
+		Tools:    toolbox,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Answer != "Итог по собранным данным." {
+		t.Fatalf("answer = %q", response.Answer)
+	}
+	if len(toolbox.calls) != maxToolRounds || requests.Load() != maxToolRounds+1 {
+		t.Fatalf("tool calls = %d, provider requests = %d", len(toolbox.calls), requests.Load())
 	}
 }

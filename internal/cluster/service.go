@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
@@ -88,9 +89,7 @@ func (s *Service) Snapshot(ctx context.Context, contextName string) (*Snapshot, 
 		return nil, ErrContextNotFound
 	}
 
-	rules := s.loadingRules()
-	overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
-	restConfig, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
+	restConfig, err := s.restConfigForContext(contextName)
 	if err != nil {
 		return nil, fmt.Errorf("build kubernetes config: %w", err)
 	}
@@ -234,6 +233,12 @@ func (s *Service) Snapshot(ctx context.Context, contextName string) (*Snapshot, 
 	snapshot.Warnings = warnings
 	snapshot.Context.History = loadMetricsHistory(ctx, clientset, services.Items)
 	return snapshot, nil
+}
+
+func (s *Service) restConfigForContext(contextName string) (*rest.Config, error) {
+	rules := s.loadingRules()
+	overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
 }
 
 func imageTag(image string) string {

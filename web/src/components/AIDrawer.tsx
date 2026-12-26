@@ -149,7 +149,7 @@ export function AIDrawer({ issue, contextName, messages, pending, error, aiStatu
           {configured && !issue && messages.length === 0 && !pending && !error ? (
             <div className="ai-notice">
               <strong>Свободный вопрос</strong>
-              <p>Спросите о состоянии кластера, workloads, проблемах или истории метрик. В запрос уходит текущий снимок Kuberfix.</p>
+              <p>Спросите о состоянии кластера, workloads, проблемах или истории метрик. ИИ может сам запрашивать read-only данные Kubernetes API.</p>
             </div>
           ) : null}
 
@@ -162,7 +162,7 @@ export function AIDrawer({ issue, contextName, messages, pending, error, aiStatu
                 хосте. Infisical остаётся необязательным fallback для разработки: проект kuberfix, окружение dev, путь /.
               </p>
               <p className="ai-notice__note">
-                Провайдеру уходит контекст Kuberfix и история этого диалога. Приложение не выполняет команды и не меняет кластер.
+                Провайдеру уходит контекст Kuberfix, история диалога и данные, запрошенные ИИ через read-only Kubernetes API. Инструменты не могут менять кластер, запускать exec или читать Secrets.
               </p>
             </div>
           ) : (

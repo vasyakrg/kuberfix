@@ -17,6 +17,7 @@ import (
 type SnapshotService interface {
 	Contexts() (cluster.ContextsResponse, error)
 	Snapshot(ctx context.Context, contextName string) (*cluster.Snapshot, error)
+	Research(contextName string) (cluster.Toolbox, error)
 }
 
 type AIService interface {
@@ -122,7 +123,7 @@ func (h *handler) aiChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 150*time.Second)
 	defer cancel()
 	snapshot, err := h.service.Snapshot(ctx, request.Context)
 	if err != nil {
@@ -142,11 +143,21 @@ func (h *handler) aiChat(w http.ResponseWriter, r *http.Request) {
 		}
 		issue = &found
 	}
+	toolbox, err := h.service.Research(request.Context)
+	if err != nil {
+		if errors.Is(err, cluster.ErrContextNotFound) {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		writeError(w, http.StatusBadGateway, err)
+		return
+	}
 
 	answer, err := h.assistant.Chat(ctx, ai.ChatRequest{
 		Snapshot: snapshot,
 		Issue:    issue,
 		Messages: request.Messages,
+		Tools:    toolbox,
 	})
 	if err != nil {
 		switch {
