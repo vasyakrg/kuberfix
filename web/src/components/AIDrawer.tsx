@@ -162,7 +162,7 @@ export function AIDrawer({ issue, contextName, messages, pending, error, aiStatu
                 хосте. Infisical остаётся необязательным fallback для разработки: проект kuberfix, окружение dev, путь /.
               </p>
               <p className="ai-notice__note">
-                Провайдеру уходит только контекст выбранной проблемы. Приложение не выполняет команды и не меняет кластер.
+                Провайдеру уходит контекст Kuberfix и история этого диалога. Приложение не выполняет команды и не меняет кластер.
               </p>
             </div>
           ) : (

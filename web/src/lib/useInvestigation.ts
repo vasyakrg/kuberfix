@@ -4,18 +4,23 @@ import type { AIChatMessage, AIStatus, Issue } from "../api/types";
 
 interface InvestigationState {
   isOpen: boolean;
+  activeKey: string | null;
   issue: Issue | null;
+  conversations: Record<string, Conversation>;
+}
+
+interface Conversation {
   messages: AIChatMessage[];
   pending: boolean;
   error: string | null;
 }
 
-interface InvestigationRequest {
+export interface Investigation {
+  isOpen: boolean;
   issue: Issue | null;
-  history: AIChatMessage[];
-}
-
-export interface Investigation extends InvestigationState {
+  messages: AIChatMessage[];
+  pending: boolean;
+  error: string | null;
   open: (issue: Issue) => void;
   openGeneral: () => void;
   close: () => void;
@@ -23,10 +28,42 @@ export interface Investigation extends InvestigationState {
   retry: () => void;
 }
 
-const EMPTY: InvestigationState = { isOpen: false, issue: null, messages: [], pending: false, error: null };
+const STORAGE_KEY = "kuberfix.ai-conversations";
+
+const EMPTY: InvestigationState = { isOpen: false, activeKey: null, issue: null, conversations: {} };
 
 function scopeKey(issue: Issue | null): string {
   return issue ? issue.id : "__cluster__";
+}
+
+function conversationKey(contextId: string, issue: Issue | null): string {
+  return encodeURIComponent(contextId) + ":" + encodeURIComponent(scopeKey(issue));
+}
+
+function isMessage(value: unknown): value is AIChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const message = value as Record<string, unknown>;
+  return (message.role === "user" || message.role === "assistant") && typeof message.content === "string";
+}
+
+function readConversations(): Record<string, Conversation> {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const conversations: Record<string, Conversation> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== "object") continue;
+      const stored = (value as { messages?: unknown }).messages;
+      if (!Array.isArray(stored)) continue;
+      const messages = stored.filter(isMessage);
+      if (messages.length > 0) conversations[key] = { messages, pending: false, error: null };
+    }
+    return conversations;
+  } catch {
+    return {};
+  }
 }
 
 function errorMessage(error: unknown): string {
@@ -34,106 +71,158 @@ function errorMessage(error: unknown): string {
 }
 
 export function useInvestigation(contextId: string, aiStatus: AIStatus | null): Investigation {
-  const [state, setState] = useState<InvestigationState>(EMPTY);
-  const controllerRef = useRef<AbortController | null>(null);
-  const lastRequestRef = useRef<InvestigationRequest | null>(null);
+  const [state, setState] = useState<InvestigationState>(() => ({ ...EMPTY, conversations: readConversations() }));
+  const controllersRef = useRef(new Map<string, AbortController>());
 
-  const abort = useCallback(() => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
+  const abortScope = useCallback((key: string) => {
+    controllersRef.current.get(key)?.abort();
+    controllersRef.current.delete(key);
   }, []);
 
+  const abortAll = useCallback(() => {
+    controllersRef.current.forEach((controller) => controller.abort());
+    controllersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const stored: Record<string, { messages: AIChatMessage[] }> = {};
+    for (const [key, conversation] of Object.entries(state.conversations)) {
+      if (conversation.messages.length > 0) stored[key] = { messages: conversation.messages };
+    }
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      // sessionStorage can be full or unavailable; the in-memory history still works.
+    }
+  }, [state.conversations]);
+
   const run = useCallback(
-    (request: InvestigationRequest) => {
-      abort();
+    (requestContextId: string, key: string, issue: Issue | null, history: AIChatMessage[]) => {
+      abortScope(key);
       const controller = new AbortController();
-      controllerRef.current = controller;
-      lastRequestRef.current = request;
-      const key = scopeKey(request.issue);
-      setState(() => ({
+      controllersRef.current.set(key, controller);
+      setState((previous) => ({
+        ...previous,
         isOpen: true,
-        issue: request.issue,
-        messages: request.history,
-        pending: true,
-        error: null,
+        activeKey: key,
+        issue,
+        conversations: {
+          ...previous.conversations,
+          [key]: { messages: history, pending: true, error: null },
+        },
       }));
 
-      chatWithAI(contextId, request.issue?.id ?? null, request.history, controller.signal)
+      chatWithAI(requestContextId, issue?.id ?? null, history, controller.signal)
         .then((response) => {
           if (controller.signal.aborted) return;
-          controllerRef.current = null;
-          setState((previous) =>
-            previous.isOpen && scopeKey(previous.issue) === key
-              ? {
-                  ...previous,
-                  messages: [...request.history, { role: "assistant", content: response.answer }],
+          if (controllersRef.current.get(key) === controller) controllersRef.current.delete(key);
+          setState((previous) => {
+            const conversation = previous.conversations[key];
+            if (!conversation?.pending) return previous;
+            return {
+              ...previous,
+              conversations: {
+                ...previous.conversations,
+                [key]: {
+                  messages: [...history, { role: "assistant", content: response.answer }],
                   pending: false,
                   error: null,
-                }
-              : previous,
-          );
+                },
+              },
+            };
+          });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
-          controllerRef.current = null;
-          setState((previous) =>
-            previous.isOpen && scopeKey(previous.issue) === key
-              ? { ...previous, pending: false, error: errorMessage(error) }
-              : previous,
-          );
+          if (controllersRef.current.get(key) === controller) controllersRef.current.delete(key);
+          setState((previous) => {
+            const conversation = previous.conversations[key];
+            if (!conversation?.pending) return previous;
+            return {
+              ...previous,
+              conversations: {
+                ...previous.conversations,
+                [key]: { messages: history, pending: false, error: errorMessage(error) },
+              },
+            };
+          });
         });
     },
-    [abort, contextId],
+    [abortScope],
   );
 
   const open = useCallback(
     (issue: Issue) => {
-      abort();
-      lastRequestRef.current = null;
-      if (aiStatus?.configured === false) {
-        setState({ isOpen: true, issue, messages: [], pending: false, error: null });
+      const key = conversationKey(contextId, issue);
+      if (state.conversations[key] || aiStatus?.configured === false) {
+        setState((previous) => ({
+          ...previous,
+          isOpen: true,
+          activeKey: key,
+          issue,
+          conversations: previous.conversations[key]
+            ? previous.conversations
+            : { ...previous.conversations, [key]: { messages: [], pending: false, error: null } },
+        }));
         return;
       }
-      run({ issue, history: [] });
+      run(contextId, key, issue, []);
     },
-    [abort, aiStatus, run],
+    [aiStatus, contextId, run, state.conversations],
   );
 
   const openGeneral = useCallback(() => {
-    abort();
-    lastRequestRef.current = null;
-    setState({ isOpen: true, issue: null, messages: [], pending: false, error: null });
-  }, [abort]);
+    const key = conversationKey(contextId, null);
+    setState((previous) => ({
+      ...previous,
+      isOpen: true,
+      activeKey: key,
+      issue: null,
+      conversations: previous.conversations[key]
+        ? previous.conversations
+        : { ...previous.conversations, [key]: { messages: [], pending: false, error: null } },
+    }));
+  }, [contextId]);
 
   const send = useCallback(
     (content: string) => {
-      if (!state.isOpen || state.pending || aiStatus?.configured === false) return;
+      if (!state.isOpen || !state.activeKey) return;
+      const conversation = state.conversations[state.activeKey];
+      if (conversation?.pending || aiStatus?.configured === false) return;
       const text = content.trim();
       if (!text) return;
-      run({ issue: state.issue, history: [...state.messages, { role: "user", content: text }] });
+      run(contextId, state.activeKey, state.issue, [
+        ...(conversation?.messages ?? []),
+        { role: "user", content: text },
+      ]);
     },
-    [aiStatus, run, state.isOpen, state.issue, state.messages, state.pending],
+    [aiStatus, contextId, run, state.activeKey, state.conversations, state.isOpen, state.issue],
   );
 
   const retry = useCallback(() => {
-    const request = lastRequestRef.current;
-    if (!request || aiStatus?.configured === false) return;
-    run(request);
-  }, [aiStatus, run]);
+    if (!state.activeKey || aiStatus?.configured === false) return;
+    const conversation = state.conversations[state.activeKey];
+    if (!conversation?.error) return;
+    run(contextId, state.activeKey, state.issue, conversation.messages);
+  }, [aiStatus, contextId, run, state.activeKey, state.conversations, state.issue]);
 
   const close = useCallback(() => {
-    abort();
-    lastRequestRef.current = null;
-    setState(EMPTY);
-  }, [abort]);
+    setState((previous) => (previous.isOpen ? { ...previous, isOpen: false } : previous));
+  }, []);
 
-  useEffect(
-    () => () => {
-      abort();
-      lastRequestRef.current = null;
-    },
-    [abort, contextId],
-  );
+  useEffect(() => () => abortAll(), [abortAll]);
 
-  return { ...state, open, openGeneral, close, send, retry };
+  const active = state.activeKey ? state.conversations[state.activeKey] : undefined;
+  return {
+    isOpen: state.isOpen,
+    issue: state.issue,
+    messages: active?.messages ?? [],
+    pending: active?.pending ?? false,
+    error: active?.error ?? null,
+    open,
+    openGeneral,
+    close,
+    send,
+    retry,
+  };
 }
