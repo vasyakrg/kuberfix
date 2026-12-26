@@ -24,7 +24,7 @@ kuberfix
 Linux, готовая сборка:
 
 ```bash
-version=0.1.0
+version=0.2.0
 arch=amd64 # x86_64 -> amd64, aarch64 -> arm64
 curl -fLO "https://github.com/vasyakrg/kuberfix/releases/download/v${version}/kuberfix_${version}_linux_${arch}.tar.gz"
 tar -xzf "kuberfix_${version}_linux_${arch}.tar.gz"
@@ -117,10 +117,10 @@ task web:dev                  # Vite на 127.0.0.1:5173
 Релиз публикуется по тегу:
 
 ```bash
-task release -- 0.1.0
+task release -- 0.2.0
 ```
 
-`task release` создаёт и пушит аннотированный тег. Рабочее дерево должно быть чистым. Формулу после релиза можно обновить вручную: `task tap -- 0.1.0`.
+`task release` создаёт и пушит аннотированный тег. Рабочее дерево должно быть чистым. Формулу после релиза можно обновить вручную: `task tap -- 0.2.0`.
 
 [.github/workflows/release.yml](.github/workflows/release.yml) собирает `kuberfix_<version>_<os>_<arch>.tar.gz` для Linux и macOS, создаёт GitHub Release с `checksums.txt` и обновляет формулу в `vasyakrg/homebrew-tap`. Для обновления тапа нужен секрет репозитория `HOMEBREW_TAP_TOKEN` с правом записи в тап.
 
@@ -157,7 +157,7 @@ task release -- 0.1.0
 ## Ограничения прототипа
 
 - Hubble Relay не подключён: потоки и метрики сети недоступны.
-- ИИ-разбор работает только по снимку: логи, произвольные запросы к API и изменение кластера ему недоступны.
+- ИИ-разбор читает кластер только через read-only инструменты Kubernetes API. Изменять кластер, выполнять exec или shell и читать Secrets он не может.
 - Если ключ не задан через env и Infisical не настроен, ИИ-разбор недоступен; остальное приложение работает.
 - История нагрузки показывает CPU и память за 24 часа из Prometheus: node_exporter или cAdvisor + kube-state-metrics. Если Prometheus не найден или метрик нет, панель показывает причину.
 - История и снимки не сохраняются: каждый запрос читает кластер заново.
