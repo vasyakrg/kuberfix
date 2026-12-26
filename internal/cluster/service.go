@@ -232,6 +232,7 @@ func (s *Service) Snapshot(ctx context.Context, contextName string) (*Snapshot, 
 	}
 	snapshot := buildSnapshot(input)
 	snapshot.Warnings = warnings
+	snapshot.Context.History = loadMetricsHistory(ctx, clientset, services.Items)
 	return snapshot, nil
 }
 

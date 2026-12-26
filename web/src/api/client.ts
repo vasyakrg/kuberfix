@@ -42,14 +42,19 @@ export function fetchAIStatus(signal?: AbortSignal): Promise<AIStatus> {
 
 export function chatWithAI(
   contextId: string,
-  issueId: string,
+  issueId: string | null,
   messages: AIChatMessage[],
   signal?: AbortSignal,
 ): Promise<AIChatResponse> {
+  const body: { context: string; issueId?: string; messages: AIChatMessage[] } = {
+    context: contextId,
+    messages,
+  };
+  if (issueId) body.issueId = issueId;
   return request<AIChatResponse>("/api/ai/chat", {
     method: "POST",
     signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ context: contextId, issueId, messages }),
+    body: JSON.stringify(body),
   });
 }

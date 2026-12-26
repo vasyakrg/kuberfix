@@ -66,7 +66,7 @@ type Message struct {
 // ChatRequest contains the server-built snapshot context and prior chat turns.
 type ChatRequest struct {
 	Snapshot *cluster.Snapshot
-	Issue    cluster.Issue
+	Issue    *cluster.Issue
 	Messages []Message
 }
 
@@ -142,8 +142,11 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResponse, e
 	if request.Snapshot == nil {
 		return ChatResponse{}, fmt.Errorf("%w: нет снимка кластера", ErrInvalidInput)
 	}
-	if strings.TrimSpace(request.Issue.ID) == "" {
+	if request.Issue != nil && strings.TrimSpace(request.Issue.ID) == "" {
 		return ChatResponse{}, fmt.Errorf("%w: не указана проблема", ErrInvalidInput)
+	}
+	if request.Issue == nil && !hasUserMessage(request.Messages) {
+		return ChatResponse{}, fmt.Errorf("%w: не задан вопрос о кластере", ErrInvalidInput)
 	}
 	if err := ValidateMessages(request.Messages); err != nil {
 		return ChatResponse{}, err
@@ -199,6 +202,15 @@ func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResponse, e
 		answer = truncateText(answer, maxAnswerBytes)
 	}
 	return ChatResponse{Answer: answer}, nil
+}
+
+func hasUserMessage(messages []Message) bool {
+	for _, message := range messages {
+		if message.Role == "user" && strings.TrimSpace(message.Content) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateMessages checks the untrusted browser conversation before it reaches

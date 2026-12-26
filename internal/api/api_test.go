@@ -164,13 +164,35 @@ func TestAIChat(t *testing.T) {
 	if response.Answer != "Проверьте условия деплоймента." {
 		t.Fatalf("answer = %q", response.Answer)
 	}
-	if assistant.calls != 1 || assistant.request.Issue.ID != "deployment-shop-api" {
+	if assistant.calls != 1 || assistant.request.Issue == nil || assistant.request.Issue.ID != "deployment-shop-api" {
 		t.Fatalf("calls = %d, request = %+v", assistant.calls, assistant.request)
 	}
 	if assistant.request.Snapshot == nil || assistant.request.Snapshot.Context.ID != "prod" {
 		t.Fatalf("snapshot = %+v", assistant.request.Snapshot)
 	}
 	if len(assistant.request.Messages) != 1 || assistant.request.Messages[0].Content != "Что дальше?" {
+		t.Fatalf("messages = %+v", assistant.request.Messages)
+	}
+}
+
+func TestAIChatGeneralQuestion(t *testing.T) {
+	assistant := &fakeAI{
+		status:   ai.Status{Configured: true, Provider: "OpenAI", Model: "test-model"},
+		response: ai.ChatResponse{Answer: "Кластер здоров."},
+	}
+	request := newAIChatRequest(`{"context":"prod","messages":[{"role":"user","content":"Как дела в кластере?"}]}`)
+	recorder := httptest.NewRecorder()
+	New(fakeService{snapshot: aiTestSnapshot()}, assistant).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if assistant.calls != 1 {
+		t.Fatalf("calls = %d", assistant.calls)
+	}
+	if assistant.request.Issue != nil {
+		t.Fatalf("issue = %+v, want nil", assistant.request.Issue)
+	}
+	if len(assistant.request.Messages) != 1 || assistant.request.Messages[0].Content != "Как дела в кластере?" {
 		t.Fatalf("messages = %+v", assistant.request.Messages)
 	}
 }

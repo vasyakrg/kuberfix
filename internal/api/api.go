@@ -104,10 +104,6 @@ func (h *handler) aiChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("параметр context обязателен"))
 		return
 	}
-	if request.IssueID == "" {
-		writeError(w, http.StatusBadRequest, errors.New("параметр issueId обязателен"))
-		return
-	}
 	if err := ai.ValidateMessages(request.Messages); err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -137,10 +133,14 @@ func (h *handler) aiChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	issue, ok := findIssue(snapshot, request.IssueID)
-	if !ok {
-		writeError(w, http.StatusNotFound, errors.New("проблема не найдена в текущем снимке"))
-		return
+	var issue *cluster.Issue
+	if request.IssueID != "" {
+		found, ok := findIssue(snapshot, request.IssueID)
+		if !ok {
+			writeError(w, http.StatusNotFound, errors.New("проблема не найдена в текущем снимке"))
+			return
+		}
+		issue = &found
 	}
 
 	answer, err := h.assistant.Chat(ctx, ai.ChatRequest{

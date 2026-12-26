@@ -6,6 +6,7 @@ import { PulseGauge } from "../components/PulseGauge";
 import { Sparkline } from "../components/Sparkline";
 import { IssueList } from "../components/IssueList";
 import { EventFeed } from "../components/EventFeed";
+import { HistoryPanel } from "../components/HistoryPanel";
 import { plural } from "../lib/format";
 import type { ShellContext } from "../lib/shell";
 
@@ -221,9 +222,11 @@ export function OverviewPage() {
             </div>
           </section>
 
+          <HistoryPanel history={context.history} />
+
           <section className="panel panel--inventory" aria-label="Инвентарь кластера">
             <PanelHeader
-              index="05"
+              index="06"
               title="Инвентарь"
               aside={<span className="data-source data-source--quiet">discovery</span>}
             />

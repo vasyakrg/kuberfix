@@ -5,7 +5,8 @@ import type { AIChatMessage, AIStatus, Issue } from "../api/types";
 import { areaLabel, cn, severityLabel } from "../lib/format";
 
 interface AIDrawerProps {
-  issue: Issue;
+  issue: Issue | null;
+  contextName: string;
   messages: AIChatMessage[];
   pending: boolean;
   error: string | null;
@@ -18,7 +19,7 @@ interface AIDrawerProps {
 const FOCUSABLE_SELECTOR =
   "button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])";
 
-export function AIDrawer({ issue, messages, pending, error, aiStatus, onClose, onSend, onRetry }: AIDrawerProps) {
+export function AIDrawer({ issue, contextName, messages, pending, error, aiStatus, onClose, onSend, onRetry }: AIDrawerProps) {
   const [draft, setDraft] = useState("");
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
@@ -99,13 +100,25 @@ export function AIDrawer({ issue, messages, pending, error, aiStatus, onClose, o
               ИИ-разбор
               <span>{configured ? provider : "не настроен"}</span>
             </div>
-            <h2 id={titleId}>{issue.title}</h2>
+            <h2 id={titleId}>{issue ? issue.title : "Вопрос по кластеру"}</h2>
             <div className="drawer__resource">
-              <span>{issue.resourceKind}</span>
-              <i>/</i>
-              <span>{issue.namespace ? issue.namespace + "/" + issue.resourceName : issue.resourceName}</span>
-              <i>/</i>
-              <span>{issue.age} назад</span>
+              {issue ? (
+                <>
+                  <span>{issue.resourceKind}</span>
+                  <i>/</i>
+                  <span>{issue.namespace ? issue.namespace + "/" + issue.resourceName : issue.resourceName}</span>
+                  <i>/</i>
+                  <span>{issue.age} назад</span>
+                </>
+              ) : (
+                <>
+                  <span>Кластер</span>
+                  <i>/</i>
+                  <span>{contextName}</span>
+                  <i>/</i>
+                  <span>снимок Kuberfix</span>
+                </>
+              )}
             </div>
           </div>
           <button
@@ -122,10 +135,23 @@ export function AIDrawer({ issue, messages, pending, error, aiStatus, onClose, o
 
         <div className="drawer__body" ref={bodyRef}>
           <div className="drawer__statusline">
-            <span className={cn("sev-pill", "sev-pill--" + issue.severity)}>{severityLabel(issue.severity)}</span>
-            <span className="meta-pill">{areaLabel(issue.area)}</span>
+            {issue ? (
+              <>
+                <span className={cn("sev-pill", "sev-pill--" + issue.severity)}>{severityLabel(issue.severity)}</span>
+                <span className="meta-pill">{areaLabel(issue.area)}</span>
+              </>
+            ) : (
+              <span className="meta-pill">Весь кластер</span>
+            )}
             <span className="drawer__model">{configured ? provider + " / " + model : "провайдер не настроен"}</span>
           </div>
+
+          {configured && !issue && messages.length === 0 && !pending && !error ? (
+            <div className="ai-notice">
+              <strong>Свободный вопрос</strong>
+              <p>Спросите о состоянии кластера, workloads, проблемах или истории метрик. В запрос уходит текущий снимок Kuberfix.</p>
+            </div>
+          ) : null}
 
           {aiStatus?.configured === false ? (
             <div className="ai-notice ai-setup">
@@ -198,8 +224,8 @@ export function AIDrawer({ issue, messages, pending, error, aiStatus, onClose, o
               <input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder="Спросить, что проверить дальше"
-                aria-label="Вопрос по выбранной проблеме"
+                placeholder={issue ? "Спросить, что проверить дальше" : "Спросить о кластере"}
+                aria-label={issue ? "Вопрос по выбранной проблеме" : "Вопрос по кластеру"}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={pending}

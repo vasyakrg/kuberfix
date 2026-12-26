@@ -68,9 +68,10 @@ func testSnapshot() *cluster.Snapshot {
 
 func testChatRequest() ChatRequest {
 	snapshot := testSnapshot()
+	issue := snapshot.Issues[0]
 	return ChatRequest{
 		Snapshot: snapshot,
-		Issue:    snapshot.Issues[0],
+		Issue:    &issue,
 		Messages: []Message{{Role: "user", Content: "Что проверить дальше?"}},
 	}
 }
@@ -229,6 +230,62 @@ func TestChatRejectsInvalidMessageBeforeNetwork(t *testing.T) {
 	}
 }
 
+func TestChatGeneralQuestion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload chatCompletionRequest
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode: %v", err)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if len(payload.Messages) != 2 {
+			t.Errorf("messages = %d, want system and user", len(payload.Messages))
+		}
+		if len(payload.Messages) > 0 {
+			if payload.Messages[0].Role != "system" || !strings.Contains(payload.Messages[0].Content, "общие вопросы") {
+				t.Errorf("general system prompt missing")
+			}
+			if !strings.Contains(payload.Messages[0].Content, "shop/api") {
+				t.Errorf("cluster workload missing from general context")
+			}
+			if strings.Contains(payload.Messages[0].Content, "Разбери выбранную проблему") {
+				t.Errorf("general context unexpectedly contains the issue-specific instruction")
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Проверьте распределение ресурсов."}}]}`))
+	}))
+	defer server.Close()
+
+	client, err := New(Config{BaseURL: server.URL + "/v1", Model: "test-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Chat(context.Background(), ChatRequest{
+		Snapshot: testSnapshot(),
+		Messages: []Message{{Role: "user", Content: "Что в кластере требует внимания?"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Answer != "Проверьте распределение ресурсов." {
+		t.Fatalf("answer = %q", response.Answer)
+	}
+}
+
+func TestChatGeneralQuestionRequiresUserMessage(t *testing.T) {
+	client, err := New(Config{BaseURL: "http://127.0.0.1:1/v1", Model: "test-model", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, messages := range [][]Message{nil, {{Role: "assistant", Content: "old"}}} {
+		_, err := client.Chat(context.Background(), ChatRequest{Snapshot: testSnapshot(), Messages: messages})
+		if !errors.Is(err, ErrInvalidInput) {
+			t.Fatalf("messages %v: error = %v", messages, err)
+		}
+	}
+}
+
 func TestValidateMessages(t *testing.T) {
 	if err := ValidateMessages([]Message{{Role: "user", Content: "ok"}}); err != nil {
 		t.Fatal(err)
@@ -287,5 +344,46 @@ func TestTruncateTextKeepsUTF8(t *testing.T) {
 		if r == '\uFFFD' {
 			t.Fatalf("invalid rune in %q", got)
 		}
+	}
+}
+
+func TestGeneralPromptDataIsBounded(t *testing.T) {
+	snapshot := testSnapshot()
+	snapshot.Workloads = make([]cluster.Workload, maxGeneralWorkloads+10)
+	for index := range snapshot.Workloads {
+		snapshot.Workloads[index] = cluster.Workload{
+			Name: strings.Repeat("w", 300), Namespace: "shop", Kind: "Deployment",
+			Image:      strings.Repeat("i", 5000),
+			Conditions: []cluster.Condition{{Type: "Available", Status: "False", Reason: "Reason", Message: strings.Repeat("c", 10000)}},
+			Pods:       make([]cluster.PodInfo, 40),
+		}
+	}
+	snapshot.Issues = make([]cluster.Issue, maxGeneralIssues+10)
+	for index := range snapshot.Issues {
+		snapshot.Issues[index] = cluster.Issue{
+			ID: "issue", Title: strings.Repeat("t", 500), Summary: strings.Repeat("s", 10000),
+			Evidence: []string{strings.Repeat("e", 1000), strings.Repeat("e", 1000), strings.Repeat("e", 1000), strings.Repeat("e", 1000), strings.Repeat("e", 1000)},
+		}
+	}
+	snapshot.Events = make([]cluster.EventRow, maxGeneralEvents+10)
+	for index := range snapshot.Events {
+		snapshot.Events[index] = cluster.EventRow{Message: strings.Repeat("e", 10000)}
+	}
+	data, err := buildGeneralPromptData(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Workloads) != maxGeneralWorkloads || len(data.Issues) != maxGeneralIssues || len(data.Events) != maxGeneralEvents {
+		t.Fatalf("limits = %d/%d/%d", len(data.Workloads), len(data.Issues), len(data.Events))
+	}
+	if data.Workloads[0].Pods != nil {
+		t.Fatal("general workloads must not include pods")
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > maxPromptBytes {
+		t.Fatalf("general prompt = %d bytes, limit %d", len(encoded), maxPromptBytes)
 	}
 }

@@ -120,15 +120,23 @@ export function AppShell({ context, contexts, snapshot, onRefresh }: AppShellPro
       <div className="app__atmosphere" aria-hidden="true" />
       <Sidebar context={context} collapsed={sidebarCollapsed} onToggle={toggleSidebar} aiStatus={aiStatus} />
       <div className="app__body">
-        <Topbar context={context} contexts={contexts} snapshot={snapshot} onSwitch={switchContext} onRefresh={onRefresh} />
+        <Topbar
+          context={context}
+          contexts={contexts}
+          snapshot={snapshot}
+          onSwitch={switchContext}
+          onRefresh={onRefresh}
+          onAskAI={investigation.openGeneral}
+        />
         <main className="page" key={context.id}>
           <Outlet context={outletContext} />
         </main>
       </div>
-      {investigation.issue ? (
+      {investigation.isOpen ? (
         <AIDrawer
-          key={investigation.issue.id}
+          key={investigation.issue?.id ?? "cluster"}
           issue={investigation.issue}
+          contextName={context.name}
           messages={investigation.messages}
           pending={investigation.pending}
           error={investigation.error}
@@ -251,13 +259,24 @@ interface TopbarProps {
   snapshot: Snapshot;
   onSwitch: (id: ContextId) => void;
   onRefresh: () => Promise<void>;
+  onAskAI: () => void;
 }
 
-function Topbar({ context, contexts, snapshot, onSwitch, onRefresh }: TopbarProps) {
+function Topbar({ context, contexts, snapshot, onSwitch, onRefresh, onAskAI }: TopbarProps) {
   return (
     <header className="topbar">
       <ContextSwitcher context={context} contexts={contexts} onSwitch={onSwitch} />
       <div className="topbar__right">
+        <button
+          className="ai-launch"
+          type="button"
+          onClick={onAskAI}
+          aria-label="Спросить ИИ о кластере"
+          title="Спросить ИИ о кластере"
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span className="ai-launch__label">Спросить ИИ</span>
+        </button>
         <span className="source-pill" title="Данные получены из Kubernetes API">Kubernetes API</span>
         <SyncStatus updatedAt={snapshot.generatedAt} onRefresh={onRefresh} />
       </div>

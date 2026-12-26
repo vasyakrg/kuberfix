@@ -747,6 +747,29 @@ a {
   white-space: nowrap;
 }
 
+.ai-launch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(110, 205, 255, 0.28);
+  background: linear-gradient(180deg, rgba(86, 209, 237, 0.09), rgba(86, 209, 237, 0.03));
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: color 0.2s, background 0.2s, border-color 0.2s;
+}
+
+.ai-launch:hover {
+  border-color: rgba(105, 234, 176, 0.4);
+  background: rgba(105, 234, 176, 0.06);
+  color: var(--green-bright);
+}
+
 .sync {
   display: flex;
   align-items: center;
@@ -1889,6 +1912,55 @@ a {
   align-items: center;
   gap: 6px;
   color: var(--green);
+}
+
+.history-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.history-metric {
+  min-width: 0;
+}
+
+.history-metric__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.history-metric__head > span {
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.history-metric__head strong {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.history-metric__head small {
+  margin-left: 2px;
+  color: var(--faint);
+  font-size: 9px;
+}
+
+.history-metric__meta {
+  display: block;
+  margin-top: 5px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+}
+
+.empty-state--history {
+  min-height: 176px;
 }
 
 .inventory-grid {
@@ -4188,6 +4260,16 @@ a {
     display: none;
   }
 
+  .ai-launch {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .ai-launch__label {
+    display: none;
+  }
+
   .sync__label {
     display: none;
   }
@@ -4362,6 +4444,10 @@ a {
 }
 
 @media (max-width: 480px) {
+  .history-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .ctx-trigger {
     gap: 8px;
   }

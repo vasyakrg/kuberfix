@@ -25,6 +25,16 @@ export interface TopPair {
   verdict: Verdict;
 }
 
+export interface MetricsHistory {
+  available: boolean;
+  source?: string;
+  windowHours: number;
+  stepMinutes: number;
+  cpu: number[];
+  memory: number[];
+  detail?: string;
+}
+
 export interface ClusterContext {
   id: string;
   name: string;
@@ -58,6 +68,7 @@ export interface ClusterContext {
     dropped: number[];
   };
   topPairs: TopPair[];
+  history: MetricsHistory;
 }
 
 export interface Issue {

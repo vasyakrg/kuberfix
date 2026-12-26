@@ -59,6 +59,16 @@ type TrafficSeries struct {
 	Dropped []int `json:"dropped"`
 }
 
+type MetricsHistory struct {
+	Available   bool      `json:"available"`
+	Source      string    `json:"source,omitempty"`
+	WindowHours int       `json:"windowHours"`
+	StepMinutes int       `json:"stepMinutes"`
+	CPU         []float64 `json:"cpu"`
+	Memory      []float64 `json:"memory"`
+	Detail      string    `json:"detail,omitempty"`
+}
+
 type TopPair struct {
 	Source      string `json:"source"`
 	Destination string `json:"destination"`
@@ -68,24 +78,25 @@ type TopPair struct {
 }
 
 type ClusterContext struct {
-	ID               string        `json:"id"`
-	Name             string        `json:"name"`
-	Cluster          string        `json:"cluster"`
-	Region           string        `json:"region"`
-	KubeVersion      string        `json:"kubeVersion"`
-	CiliumVersion    string        `json:"ciliumVersion"`
-	NodesReady       int           `json:"nodesReady"`
-	NodesTotal       int           `json:"nodesTotal"`
-	PodsReady        int           `json:"podsReady"`
-	PodsTotal        int           `json:"podsTotal"`
-	RPS              int           `json:"rps"`
-	DroppedPerMin    int           `json:"droppedPerMin"`
-	Health           Health        `json:"health"`
-	Capacity         Capacity      `json:"capacity"`
-	Inventory        Inventory     `json:"inventory"`
-	TrafficAvailable bool          `json:"trafficAvailable"`
-	TrafficSeries    TrafficSeries `json:"trafficSeries"`
-	TopPairs         []TopPair     `json:"topPairs"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Cluster          string         `json:"cluster"`
+	Region           string         `json:"region"`
+	KubeVersion      string         `json:"kubeVersion"`
+	CiliumVersion    string         `json:"ciliumVersion"`
+	NodesReady       int            `json:"nodesReady"`
+	NodesTotal       int            `json:"nodesTotal"`
+	PodsReady        int            `json:"podsReady"`
+	PodsTotal        int            `json:"podsTotal"`
+	RPS              int            `json:"rps"`
+	DroppedPerMin    int            `json:"droppedPerMin"`
+	Health           Health         `json:"health"`
+	Capacity         Capacity       `json:"capacity"`
+	Inventory        Inventory      `json:"inventory"`
+	TrafficAvailable bool           `json:"trafficAvailable"`
+	TrafficSeries    TrafficSeries  `json:"trafficSeries"`
+	TopPairs         []TopPair      `json:"topPairs"`
+	History          MetricsHistory `json:"history"`
 }
 
 type Condition struct {

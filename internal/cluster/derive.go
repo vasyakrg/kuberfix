@@ -88,6 +88,7 @@ func buildSnapshot(in snapshotInput) *Snapshot {
 		TrafficAvailable: false,
 		TrafficSeries:    TrafficSeries{Allowed: []int{}, Dropped: []int{}},
 		TopPairs:         []TopPair{},
+		History:          newMetricsHistory(),
 	}
 
 	return &Snapshot{
