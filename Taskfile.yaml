@@ -1,0 +1,168 @@
+version: "3"
+
+vars:
+  BIN: bin/kuberfix
+  VERSION:
+    sh: |
+      if ! git rev-parse --git-dir >/dev/null 2>&1; then
+        echo dev
+        exit 0
+      fi
+      if tag="$(git describe --tags --exact-match 2>/dev/null)"; then
+        echo "$tag" | sed 's/^v//'
+        exit 0
+      fi
+      desc="$(git describe --tags --always --dirty 2>/dev/null || true)"
+      if [ -n "$desc" ]; then echo "$desc" | sed 's/^v//'; else echo dev; fi
+  LDFLAGS: '-s -w -X main.version={{.VERSION}}'
+
+tasks:
+  default:
+    desc: Показать список задач
+    cmds:
+      - task --list
+
+  setup:
+    desc: Установить зависимости фронтенда
+    cmds:
+      - task: web:deps
+
+  web:deps:
+    desc: Установить npm-зависимости
+    status:
+      - test -d web/node_modules
+    cmds:
+      - npm --prefix web ci
+
+  web:dev:
+    desc: Запустить Vite с горячей перезагрузкой
+    deps: [web:deps]
+    cmds:
+      - npm --prefix web run dev
+
+  api:
+    desc: Запустить API для Vite на 127.0.0.1:17800
+    deps: [web:build]
+    cmds:
+      - go run . -no-open -port 17800 {{.CLI_ARGS}}
+
+  web:build:
+    desc: Собрать фронтенд в web/dist
+    deps: [web:deps]
+    cmds:
+      - npm --prefix web run build
+
+  build:
+    desc: Собрать локальный бинарь в bin/kuberfix
+    deps: [web:build]
+    cmds:
+      - mkdir -p bin
+      - go build -trimpath -ldflags "{{.LDFLAGS}}" -o {{.BIN}} .
+
+  run:
+    desc: Собрать и запустить бинарь; аргументы после --
+    deps: [build]
+    cmds:
+      - '{{.BIN}} {{.CLI_ARGS}}'
+
+  test:
+    desc: Запустить Go-тесты
+    deps: [web:build]
+    cmds:
+      - go test ./...
+
+  vet:
+    desc: Запустить go vet
+    deps: [web:build]
+    cmds:
+      - go vet ./...
+
+  fmt:
+    desc: Отформатировать Go-код
+    cmds:
+      - gofmt -w main.go internal
+
+  fmt:check:
+    desc: Проверить форматирование Go-кода
+    cmds:
+      - |
+        out="$(gofmt -l main.go internal)"
+        test -z "$out" || { echo "не отформатированы:"; echo "$out"; exit 1; }
+
+  lint:
+    desc: Проверить форматирование, go vet и shell-скрипты
+    deps: [web:build]
+    cmds:
+      - task: fmt:check
+      - go vet ./...
+      - bash -n scripts/*.sh
+      - if command -v shellcheck >/dev/null; then shellcheck scripts/*.sh; fi
+
+  smoke:
+    desc: Запустить бинарь и проверить HTTP-ответы
+    deps: [build]
+    vars:
+      PORT: '{{.PORT | default "18080"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        log="$(mktemp)"
+        {{.BIN}} -no-open -port {{.PORT}} >"$log" 2>&1 &
+        pid=$!
+        trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
+        for i in $(seq 1 50); do
+          if curl -fsS "http://127.0.0.1:{{.PORT}}/healthz" >/dev/null 2>&1; then break; fi
+          sleep 0.1
+        done
+        curl -fsS "http://127.0.0.1:{{.PORT}}/healthz" >/dev/null
+        curl -fsS "http://127.0.0.1:{{.PORT}}/" | grep -q '<div id="root"></div>'
+        curl -fsS "http://127.0.0.1:{{.PORT}}/workloads" | grep -q '<div id="root"></div>'
+        code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:{{.PORT}}/assets/missing.js")"
+        test "$code" = "404"
+        echo "smoke: ok"
+
+  dist:
+    desc: Собрать релизные архивы в dist/
+    deps: [web:build]
+    cmds:
+      - |
+        set -euo pipefail
+        rm -rf dist
+        mkdir -p dist
+        for os in linux darwin; do
+          for arch in amd64 arm64; do
+            name="kuberfix_{{.VERSION}}_${os}_${arch}"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "{{.LDFLAGS}}" -o dist/kuberfix .
+            tar -C dist -czf "dist/$name.tar.gz" kuberfix
+            rm dist/kuberfix
+          done
+        done
+        (cd dist && sha256sum kuberfix_*.tar.gz > checksums.txt)
+        ls -lh dist
+
+  clean:
+    desc: Удалить собранные артефакты
+    cmds:
+      - rm -rf bin dist web/dist
+
+  version:
+    desc: Показать версию для сборки
+    cmds:
+      - echo {{.VERSION}}
+
+  release:
+    desc: 'Создать и запушить тег релиза: task release -- 0.1.0'
+    cmds:
+      - |
+        set -euo pipefail
+        version="{{.CLI_ARGS}}"
+        version="$(printf '%s' "$version" | sed 's/^v//')"
+        printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "нужна версия X.Y.Z, получено: $version" >&2; exit 2; }
+        test -z "$(git status --porcelain)" || { echo "рабочее дерево не чистое" >&2; exit 1; }
+        git tag -a "v$version" -m "v$version"
+        git push origin "v$version"
+
+  tap:
+    desc: 'Обновить формулу Homebrew: task tap -- 0.1.0'
+    cmds:
+      - scripts/brew-tap.sh {{.CLI_ARGS}}
