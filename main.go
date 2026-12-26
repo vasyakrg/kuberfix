@@ -58,7 +58,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	config, err := ai.ConfigFromInfisical(ctx)
+	config, err := ai.LoadConfig(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ИИ-разбор недоступен: %v\n", err)
 		config = ai.Config{Detail: err.Error()}

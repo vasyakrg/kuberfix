@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	secretBaseURL = "KUBERFIX_AI_BASE_URL"
-	secretModel   = "KUBERFIX_AI_MODEL"
-	secretAPIKey  = "KUBERFIX_AI_API_KEY"
+	secretBaseURL     = "KUBERFIX_AI_BASE_URL"
+	secretModel       = "KUBERFIX_AI_MODEL"
+	secretAPIKey      = "KUBERFIX_AI_API_KEY"
+	secretPlaceholder = "CHANGE_ME"
 
 	defaultBaseURL = "https://api.openai.com/v1"
 	defaultModel   = "gpt-4o-mini"
@@ -38,7 +39,8 @@ var (
 	ErrInvalidInput = errors.New("некорректный запрос к ИИ")
 )
 
-// Config holds the OpenAI-compatible provider settings loaded from Infisical.
+// Config holds the OpenAI-compatible provider settings loaded from the host
+// environment or, for local development, from Infisical.
 type Config struct {
 	BaseURL string
 	Model   string
@@ -135,7 +137,7 @@ func (c *Client) Status() Status {
 // Chat sends the issue context and conversation to the provider.
 func (c *Client) Chat(ctx context.Context, request ChatRequest) (ChatResponse, error) {
 	if !c.configured {
-		return ChatResponse{}, fmt.Errorf("%w: проверьте секреты Infisical", ErrNotConfigured)
+		return ChatResponse{}, fmt.Errorf("%w: проверьте настройки ИИ-провайдера", ErrNotConfigured)
 	}
 	if request.Snapshot == nil {
 		return ChatResponse{}, fmt.Errorf("%w: нет снимка кластера", ErrInvalidInput)

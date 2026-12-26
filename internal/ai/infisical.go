@@ -15,7 +15,6 @@ const (
 	infisicalProjectSlug = "kuberfix"
 	infisicalEnvironment = "dev"
 	infisicalSecretPath  = "/"
-	infisicalPlaceholder = "CHANGE_ME"
 	infisicalTimeout     = 15 * time.Second
 )
 
@@ -31,8 +30,7 @@ type infisicalSecret struct {
 }
 
 // ConfigFromInfisical reads provider settings from the kuberfix project using
-// the active Infisical CLI profile. Secret values are never read from the
-// process environment, logged, or written to disk by kuberfix.
+// the active Infisical CLI profile for local development.
 func ConfigFromInfisical(ctx context.Context) (Config, error) {
 	ctx, cancel := context.WithTimeout(ctx, infisicalTimeout)
 	defer cancel()
@@ -85,7 +83,7 @@ func loadInfisical(ctx context.Context, run commandRunner) (Config, error) {
 			}
 		}
 	}
-	if config.APIKey == infisicalPlaceholder {
+	if config.APIKey == secretPlaceholder {
 		config.APIKey = ""
 	}
 	if config.APIKey == "" {
